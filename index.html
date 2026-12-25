@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+<meta charset="utf-8">
+<title>סרטון</title>
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#041128;overflow:hidden}
+body{color:#fff;font:15px/1 Arial,sans-serif}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+button{border:0;background:none;color:inherit;cursor:pointer;padding:0}
+button:focus-visible,input:focus-visible{outline:3px solid #ffd66b}
+#grand{position:fixed;inset:0;width:100%;display:grid;place-items:center}
+#grand svg{width:clamp(84px,18vw,120px);height:auto}
+#barre{position:fixed;inset:auto 0 0 0;display:flex;align-items:center;gap:8px;padding:26px 12px 14px;background:linear-gradient(transparent,#000b);transition:opacity .25s}
+#barre button{width:44px;height:44px;flex:none;display:grid;place-items:center}
+#barre svg{width:26px;height:26px;fill:#fff}
+#barre input{flex:1;min-width:0;height:44px;margin:0;accent-color:#ffd66b}
+#temps{white-space:nowrap;font-variant-numeric:tabular-nums}
+#mot{position:fixed;inset:auto 0 16% 0;margin:0;text-align:center;font-size:18px;line-height:1.4;padding:0 16px;pointer-events:none;text-shadow:0 1px 6px #000}
+#mot:empty{display:none}
+.cache{opacity:0;pointer-events:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<video id="film" playsinline preload="auto"></video>
+<button id="grand" type="button" aria-label="ניגון"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="#ffd66b"/><path d="M40 28 74 50 40 72Z" fill="#071a36"/></svg></button>
+<p id="mot" dir="rtl" role="status"></p>
+<div id="barre" hidden>
+<button id="pause" type="button" aria-label="ניגון או עצירה"><svg viewBox="0 0 24 24"><path id="signe" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+<input id="ligne" type="range" min="0" max="584.2" step="0.1" value="0" aria-label="מיקום בסרטון">
+<span id="temps">0:00 / 9:44</span>
+<button id="plein" type="button" aria-label="מסך מלא"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z"/></svg></button>
+</div>
+<script>
+{
+const DEBUTS = [0, 23.4667, 74, 149.3, 283.8667, 415.6667, 553.4], N = DEBUTS.length, $ = i => document.getElementById(i);
+const film = $("film"), grand = $("grand"), barre = $("barre"), ligne = $("ligne"), mot = $("mot"), JOUER = "M7 4 20 12 7 20Z", PAUSE = "M6 4h4v16H6zM14 4h4v16h-4z";
+const cle = location.hash.slice(1).replace(/[^A-Za-z0-9]/g, ""), prets = new Map(), pct = {};
+let part = 0, viser = 0, glisse = false, minuteur = 0, veut = false, tour = 0, attend = -1;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const serrure = crypto.subtle.digest("SHA-256", new TextEncoder().encode(cle)).then(h => crypto.subtle.importKey("raw", h, "AES-GCM", false, ["decrypt"]));
+// va chercher un morceau, l'ouvre avec la clé du lien, et le garde prêt
+const ouvrir = async (nom, type) => {
+  for (let essai = 0; ; essai++) try {
+    const r = await fetch(nom + ".bin"); if (!r.ok) throw new Error("reseau");
+    const total = +r.headers.get("content-length") || 0, bouts = []; let recu = 0;
+    for (const l = r.body.getReader(); ;) { const { done, value } = await l.read(); if (done) break; bouts.push(value); recu += value.length; pct[nom] = total ? Math.min(99, Math.floor(100 * recu / total)) : 0; if (attend === nom) dire(); }
+    const x = new Uint8Array(await new Blob(bouts).arrayBuffer());
+    return URL.createObjectURL(new Blob([await crypto.subtle.decrypt({ name: "AES-GCM", iv: x.subarray(0, 12) }, await serrure, x.subarray(12))], { type }));
+  } catch (e) { if (e.name === "OperationError") throw e; if (essai > 4) throw e; await pause(800 * (essai + 1)); }
+};
+const dire = () => { mot.textContent = "טוען… " + (pct[attend] || 0) + "%"; };
+const morceau = k => { if (!prets.has(k)) { const p = ouvrir(k, "video/mp4"); p.catch(() => prets.delete(k)); prets.set(k, p); } return prets.get(k); };
+const heure = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+const lire = () => { veut = true; const p = film.play(); if (p) p.catch(e => { if (e.name === "NotAllowedError") grand.hidden = false; }); };
+const montrer = () => { barre.classList.remove("cache"); clearTimeout(minuteur); minuteur = setTimeout(() => { if (!film.paused && !glisse) barre.classList.add("cache"); }, 2800); };
+const charger = async (k, s) => {
+  const n = ++tour; part = k; viser = s; attend = k; let fini = false; pause(250).then(() => { if (!fini && n === tour) dire(); });
+  try {
+    const u = await morceau(k); fini = true; if (n !== tour) return; attend = -1; mot.textContent = ""; film.src = u; film.load(); if (veut) lire();
+    for (const [i, p] of [...prets]) if (i !== k && i !== k + 1 && i !== 0) { prets.delete(i); p.then(URL.revokeObjectURL, () => { }); }
+    if (k + 1 < N) morceau(k + 1).catch(() => { });
+  } catch (e) { fini = true; if (n !== tour) return; attend = -1; grand.hidden = true; mot.textContent = e.name === "OperationError" ? "הקישור לא שלם. צריך לפתוח את הקישור המלא." : "הסרטון לא נטען. כדאי לבדוק את החיבור ולרענן."; }
+};
+const aller = t => { let k = N - 1; while (k && t < DEBUTS[k]) k--; const s = t - DEBUTS[k]; if (k === part && attend < 0 && film.readyState > 0) { film.currentTime = s; if (veut) lire(); } else { film.pause(); charger(k, s); } };
+const dessiner = () => { const t = DEBUTS[part] + (viser || film.currentTime); if (!glisse) ligne.value = t; $("temps").textContent = heure(glisse ? +ligne.value : t) + " / 9:44"; };
+film.addEventListener("loadedmetadata", () => { if (viser > 0.05) film.currentTime = viser; viser = 0; });
+film.addEventListener("play", () => { grand.hidden = true; barre.hidden = false; $("signe").setAttribute("d", PAUSE); montrer(); });
+film.addEventListener("pause", () => { if (film.ended && part < N - 1) return; $("signe").setAttribute("d", JOUER); montrer(); });
+film.addEventListener("ended", () => { if (part < N - 1) charger(part + 1, 0); else veut = false; });
+film.addEventListener("timeupdate", dessiner);
+const basculer = () => { if (film.ended && part === N - 1) { veut = true; charger(0, 0); } else if (film.paused) lire(); else { veut = false; film.pause(); } };
+grand.addEventListener("click", () => { veut = true; if (attend < 0) lire(); else { grand.hidden = true; film.play()?.catch(() => { }); dire(); } });
+$("pause").addEventListener("click", basculer);
+film.addEventListener("click", () => { if (barre.hidden) return; barre.classList.contains("cache") ? montrer() : basculer(); });
+addEventListener("pointermove", () => { if (!barre.hidden) montrer(); });
+ligne.addEventListener("input", () => { glisse = true; dessiner(); montrer(); });
+ligne.addEventListener("change", () => { glisse = false; aller(+ligne.value); montrer(); });
+$("plein").addEventListener("click", () => { const d = document; if (d.fullscreenElement) d.exitFullscreen(); else if (d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch(() => film.webkitEnterFullscreen?.()); else film.webkitEnterFullscreen?.(); });
+addEventListener("hashchange", () => location.reload());
+ouvrir("a", "image/jpeg").then(u => { film.poster = u; }).catch(() => { });
+charger(0, 0);
+}
+</script>
+</body>
+</html>
